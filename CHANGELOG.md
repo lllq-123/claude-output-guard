@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Updated GitHub Actions to their Node 24-based releases and limited push CI to
+  `main` so release tags do not duplicate the same matrix run.
+
 ## 0.1.0 - 2026-07-28
 
 ### Added
