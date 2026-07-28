@@ -38,8 +38,8 @@ WATCH_TTL_SECONDS = 7_200
 POLL_SECONDS = 0.05
 DEDUPE_SECONDS = 8.0
 WARNING = (
-    "⛔ Possible forged user/hook output detected. An interrupt was requested; "
-    "inspect the JSONL transcript before resuming."
+    "⛔ Possible role/hook or malformed tool-markup leak detected. "
+    "An interrupt was requested; inspect the JSONL transcript before resuming."
 )
 
 

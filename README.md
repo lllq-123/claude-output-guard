@@ -20,6 +20,11 @@ user[2026-01-02 09:22 UTC]
 这里开始像用户一样继续说话……
 system UserPromptSubmit hook additional context:
 <TURN_ANCHOR>
+
+call
+<invoke name="Bash">
+<parameter name="command">echo unexpected</parameter>
+</invoke>
 ```
 
 这不是用户真的发送了一条新消息，而是 assistant 把注入上下文、角色头或
@@ -60,10 +65,16 @@ permissive manual detector ──► preview SHA-256 ──► backup ──► 
 - 独立的时间戳上下文行；
 - `UserPromptSubmit hook additional context:`;
 - `<TURN_ANCHOR>...`;
+- 行首完整的旧式工具结构：可选 `call/count/court/course` 路由词，随后
+  `<invoke|call name="…">`，并在 160 个空白字符内出现
+  `<parameter name="…">`;
 - JSONL 内 `role=user + isMeta=true` 的 malformed-tool retry。
 
 正常回答里讨论单词 `user`、`usery`、`userv`，或者在句中引用
-`` `<TURN_ANCHOR>` ``，不会触发自动中断。
+`` `<TURN_ANCHOR>` `` / `` `<invoke name="…">` ``，不会触发自动中断；
+Markdown 行内代码和 fenced code block 也会先被等长遮住。单独出现
+`<invoke>` 而还没有 parameter 签名时，guard 会等待后续 display batch，
+不会抢跑。
 
 ### 手动小剪刀：激进
 
@@ -264,6 +275,7 @@ python3 -m py_compile src/*.py install.py uninstall.py
 
 - 自动/手动检测器的误伤边界；
 - 跨 display batch 的 marker；
+- 旧式 `<invoke>/<parameter>` 工具泄漏及 Markdown 代码示例放行；
 - JSONL watcher 与 malformed retry；
 - `usery/userv` 剪尾；
 - SHA-256 stale-file 拒绝；

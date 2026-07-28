@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- Detect complete, line-anchored legacy XML-like tool-call leakage
+  (`<invoke|call name="...">` followed by `<parameter name="...">`) in both
+  display batches and the JSONL watcher, while masking Markdown code examples
+  and waiting for the complete signature.
+
 ### Changed
 
 - Updated GitHub Actions to their Node 24-based releases and limited push CI to

@@ -48,10 +48,57 @@ class DetectorTests(unittest.TestCase):
             "A normal answer can discuss the user or even usery/userv.",
             "Here is the literal string `<TURN_ANCHOR>` for documentation.",
             "`UserPromptSubmit hook additional context:` is example text.",
+            'This paragraph discusses `<invoke name="Bash">` as plain text.',
+            (
+                "```xml\n"
+                '<invoke name="Bash">\n'
+                '<parameter name="command">echo safe</parameter>\n'
+                "</invoke>\n"
+                "```"
+            ),
         ]
         for text in samples:
             with self.subTest(text=text):
                 self.assertIsNone(find_automatic_contamination(text))
+
+    def test_legacy_tool_markup_cuts_route_token_and_invoke(self):
+        samples = [
+            (
+                "Keep this answer.\n\ncall\n"
+                '<invoke name="Bash">\n'
+                '<parameter name="command">echo bad</parameter>\n'
+                "</invoke>",
+                "Keep this answer.",
+            ),
+            (
+                "Keep this answer.\n\n"
+                '<invoke name="Read">\n'
+                '<parameter name="file_path">/tmp/example</parameter>\n'
+                "</invoke>",
+                "Keep this answer.",
+            ),
+            (
+                "Keep this answer.\n\ncourse\n"
+                "<call name='Bash'>\n"
+                "<parameter name='command'>pwd</parameter>\n"
+                "</call>",
+                "Keep this answer.",
+            ),
+        ]
+        for text, prefix in samples:
+            with self.subTest(text=text):
+                match = find_automatic_contamination(text)
+                self.assertIsNotNone(match)
+                assert match is not None
+                self.assertEqual(match.reason, "legacy_tool_markup")
+                self.assertEqual(clean_prefix(text, match), prefix)
+
+    def test_legacy_tool_markup_waits_for_parameter_signature(self):
+        self.assertIsNone(
+            find_automatic_contamination(
+                'Keep this answer.\n\ncall\n<invoke name="Bash">\n'
+            )
+        )
 
     def test_manual_detector_accepts_user_anywhere_and_case_insensitively(self):
         samples = [
@@ -68,11 +115,23 @@ class DetectorTests(unittest.TestCase):
                 self.assertEqual(clean_prefix(text, match), prefix)
 
     def test_manual_detector_keeps_structural_markers_as_fallback(self):
-        text = "clean prefix\n<TURN_ANCHOR> broken"
-        match = find_manual_trim_contamination(text)
-        self.assertIsNotNone(match)
-        assert match is not None
-        self.assertEqual(match.reason, "leaked_turn_anchor")
+        samples = [
+            ("clean prefix\n<TURN_ANCHOR> broken", "leaked_turn_anchor"),
+            (
+                "clean prefix\n\ncount\n"
+                '<invoke name="Bash">\n'
+                '<parameter name="command">pwd</parameter>\n'
+                "</invoke>",
+                "legacy_tool_markup",
+            ),
+        ]
+        for text, reason in samples:
+            with self.subTest(text=text):
+                match = find_manual_trim_contamination(text)
+                self.assertIsNotNone(match)
+                assert match is not None
+                self.assertEqual(match.reason, reason)
+                self.assertEqual(clean_prefix(text, match), "clean prefix")
 
     def test_malformed_retry_requires_meta_user_row(self):
         row = {

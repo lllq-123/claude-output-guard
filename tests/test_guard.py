@@ -39,6 +39,13 @@ class GuardIntegrationTests(unittest.TestCase):
             "Normal assistant answer.",
             "A normal technical answer can mention usery and userv.",
             "This explains the literal `<TURN_ANCHOR>` string inline.",
+            (
+                "```xml\n"
+                '<invoke name="Bash">\n'
+                '<parameter name="command">echo safe</parameter>\n'
+                "</invoke>\n"
+                "```"
+            ),
         ]
         for index, delta in enumerate(samples):
             with self.subTest(delta=delta):
@@ -105,6 +112,36 @@ class GuardIntegrationTests(unittest.TestCase):
             payload["hookSpecificOutput"]["displayContent"],
         )
 
+    def test_legacy_tool_markup_split_across_batches_is_detected(self):
+        first = self.run_hook(
+            {
+                "hook_event_name": "MessageDisplay",
+                "session_id": "legacy-split",
+                "turn_id": "turn",
+                "message_id": "message",
+                "final": False,
+                "delta": 'Keep this answer.\n\ncall\n<invoke name="Bash">\n',
+            }
+        )
+        self.assertEqual(first.stdout, "")
+        second = self.run_hook(
+            {
+                "hook_event_name": "MessageDisplay",
+                "session_id": "legacy-split",
+                "turn_id": "turn",
+                "message_id": "message",
+                "final": False,
+                "delta": (
+                    '<parameter name="command">echo bad</parameter>\n'
+                    "</invoke>"
+                ),
+            }
+        )
+        payload = json.loads(second.stdout)
+        display = payload["hookSpecificOutput"]["displayContent"]
+        self.assertIn("interrupt was requested", display)
+        self.assertNotIn("echo bad", display)
+
     def _run_watcher(self, path: Path, session_id: str, row: dict) -> list[dict]:
         path.write_text(
             json.dumps({"type": "system", "uuid": "root"}) + "\n",
@@ -161,6 +198,31 @@ class GuardIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(incidents[-1]["source"], "jsonl_watcher")
         self.assertEqual(incidents[-1]["reason"], "leaked_userprompt_hook")
+
+    def test_watcher_detects_legacy_tool_markup(self):
+        incidents = self._run_watcher(
+            self.root / "legacy-tool.jsonl",
+            "watch-legacy-tool",
+            {
+                "type": "assistant",
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "clean prefix\n\ncount\n"
+                                '<invoke name="Bash">\n'
+                                '<parameter name="command">pwd</parameter>\n'
+                                "</invoke>"
+                            ),
+                        }
+                    ],
+                },
+            },
+        )
+        self.assertEqual(incidents[-1]["source"], "jsonl_watcher")
+        self.assertEqual(incidents[-1]["reason"], "legacy_tool_markup")
 
     def test_watcher_detects_meta_malformed_retry(self):
         incidents = self._run_watcher(
