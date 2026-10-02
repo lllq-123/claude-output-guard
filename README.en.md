@@ -45,6 +45,30 @@ The project has two intentionally different detectors:
 
 Never use the permissive detector for automatic interruption.
 
+### Automatic detection scope
+
+- `user[...]` / `human[...]` headers whose brackets contain a date or a
+  current-time marker, including optional clock prefixes such as
+  `user ⏰[2026-01-02 09:22 UTC]`;
+- standalone date headers with timezone or weekday context, optionally
+  prefixed by `⏰`;
+- `[heartbeat 2026-01-02 09:22]` / `[心跳 2026-01-02 09:22]` headers containing
+  an ISO date, optionally prefixed by `⏰`;
+- line-leading `system<tag>`, with no space between role and tag, such as
+  `system<system-reminder>` / `system<background-task-status>`; tags contain
+  3–61 ASCII letters, digits, or hyphens, start with a letter, and have no
+  attributes;
+- `UserPromptSubmit hook additional context:` and `<TURN_ANCHOR>...`;
+- the complete legacy tool-call signature described above;
+- synthetic malformed-tool retry rows with `role=user` and `isMeta=true`
+  in the JSONL watcher.
+
+The role-tag rule excludes `system <tag>`, `user<tag>`, and arbitrary role
+prose. A clock emoji alone is insufficient; ordinary calendar text such as
+`⏰[Meeting 2026-01-02 09:22 UTC]` is allowed. Use inline or fenced Markdown
+code when discussing these signatures: an identical standalone, unquoted
+header cannot reliably be distinguished from leakage.
+
 ## Requirements
 
 - macOS or Linux;
@@ -79,6 +103,14 @@ The installer:
 - creates `~/.local/bin/claude-jsonl-scissors`.
 
 `CLAUDE_CONFIG_DIR` is respected. Restart Claude Code after installation.
+
+### Upgrade an existing installation
+
+After updating the repository, rerun the tests, `python3 install.py --dry-run`,
+and `python3 install.py`, then fully exit and reopen Claude Code. The installer
+refreshes all three runtime files while preserving existing settings and
+avoiding duplicate hook groups. Updating the checkout alone does not refresh
+the installed detector. Uninstalling first is unnecessary.
 
 ## Live guard behavior
 

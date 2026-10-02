@@ -4,6 +4,11 @@
 
 ### Added
 
+- Detect line-leading `system<tag>` leakage and optional clock-prefixed
+  role/timestamp headers, including dated heartbeat headers. Keep the matching
+  scope conservative and preserve Markdown code-example masking.
+- Cover new signatures in the live guard, transcript watcher, and manual
+  scissors previews; document how to refresh an existing installation.
 - Detect complete, line-anchored legacy XML-like tool-call leakage
   (`<invoke|call name="...">` followed by `<parameter name="...">`) in both
   display batches and the JSONL watcher, while masking Markdown code examples

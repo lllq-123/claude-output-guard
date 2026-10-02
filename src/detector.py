@@ -37,18 +37,25 @@ _AUTOMATIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "forged_role_header",
         re.compile(
-            r"(?im)^[ \t]*(?:user|human)[ \t]*\[[^\]\r\n]{0,360}"
+            r"(?im)^[ \t]*(?:user|human)[ \t]*(?:⏰[ \t]*)?\[[^\]\r\n]{0,360}"
             r"(?:\d{4}-\d{2}-\d{2}|现在是|current[ \t]+time|timestamp)"
-            r"[^\]\r\n]{0,360}\][ \t]*$"
+            r"[^\]\r\n]{0,360}\][ \t]*(?=\r?$)"
         ),
     ),
     (
         "forged_timestamp_header",
         re.compile(
-            r"(?im)^[ \t]*\[(?:现在是[ \t]+)?\d{4}-\d{2}-\d{2}"
+            r"(?im)^[ \t]*(?:⏰[ \t]*)?\[(?:现在是[ \t]+)?\d{4}-\d{2}-\d{2}"
             r"[^\]\r\n]{0,360}(?:UTC|GMT|CST|local[ \t]+time|"
             r"周[一二三四五六日天]|星期[一二三四五六日天])"
-            r"[^\]\r\n]{0,120}\][ \t]*$"
+            r"[^\]\r\n]{0,120}\][ \t]*(?=\r?$)"
+        ),
+    ),
+    (
+        "forged_timestamp_header",
+        re.compile(
+            r"(?im)^[ \t]*(?:⏰[ \t]*)?\[(?:heartbeat|心跳)[ \t]+"
+            r"\d{4}-\d{2}-\d{2}[^\]\r\n]{0,120}\][ \t]*(?=\r?$)"
         ),
     ),
     (
@@ -61,6 +68,12 @@ _AUTOMATIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "leaked_turn_anchor",
         re.compile(r"(?im)^[ \t]*<TURN_ANCHOR>[^\r\n]*$"),
+    ),
+    (
+        # Require the role to touch the tag. Broader role/prose signatures
+        # belong to the explicitly armed manual detector, not the live guard.
+        "forged_role_tag",
+        re.compile(r"(?aim)^[ \t]*system<[a-z][a-z0-9-]{2,60}>"),
     ),
 )
 

@@ -62,7 +62,13 @@ permissive manual detector ──► preview SHA-256 ──► backup ──► 
 自动路径只认行首结构：
 
 - `user[...]` / `human[...]`，且方括号内像时间戳或当前时间上下文；
-- 独立的时间戳上下文行；
+- 这些角色头也支持可选时钟前缀，如 `user ⏰[2026-01-02 09:22 UTC]`；
+- 独立的时间戳上下文行，支持可选 `⏰` 前缀；
+- `[heartbeat 2026-01-02 09:22]` / `[心跳 2026-01-02 09:22]` 这类
+  含 ISO 日期的 heartbeat 抬头，支持可选 `⏰` 前缀；
+- 行首 `system<tag>`，角色名和标签必须直接相连，例如
+  `system<system-reminder>` / `system<background-task-status>`；标签限
+  3–61 个 ASCII 字母、数字或连字符，以字母开头，不带属性；
 - `UserPromptSubmit hook additional context:`;
 - `<TURN_ANCHOR>...`;
 - 行首完整的旧式工具结构：可选 `call/count/court/course` 路由词，随后
@@ -75,6 +81,12 @@ permissive manual detector ──► preview SHA-256 ──► backup ──► 
 Markdown 行内代码和 fenced code block 也会先被等长遮住。单独出现
 `<invoke>` 而还没有 parameter 签名时，guard 会等待后续 display batch，
 不会抢跑。
+
+新增的角色标签规则不匹配 `system <tag>`、`user<tag>`、任意角色文本，
+也不会仅因一行出现 `⏰` 就中断。正常日程如
+`⏰[Meeting 2026-01-02 09:22 UTC]` 不属于上述抬头结构。讨论这些结构时，
+请使用行内代码或 fenced code block；独立、未加代码标记的相同抬头无法
+与泄漏可靠区分。
 
 ### 手动小剪刀：激进
 
@@ -140,6 +152,13 @@ python3 install.py --yes
 ```
 
 不建议使用未经检查的 `curl | bash`。
+
+### 升级已有安装
+
+更新仓库后，重新运行上述测试、`python3 install.py --dry-run` 和
+`python3 install.py`，再完全退出并重新打开 Claude Code。安装器会刷新
+三个运行文件，保留已有设置并避免重复追加自己的 hook group。仅更新仓库
+不会更新安装目录里的检测规则；无需先卸载。
 
 ## guard 运行时会做什么
 
@@ -275,6 +294,7 @@ python3 -m py_compile src/*.py install.py uninstall.py
 
 - 自动/手动检测器的误伤边界；
 - 跨 display batch 的 marker；
+- `system<tag>`、时钟/heartbeat 抬头的检测、剪尾及正常文本放行；
 - 旧式 `<invoke>/<parameter>` 工具泄漏及 Markdown 代码示例放行；
 - JSONL watcher 与 malformed retry；
 - `usery/userv` 剪尾；
