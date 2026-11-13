@@ -97,11 +97,69 @@ def _visible_text_exists(blocks: list[object]) -> bool:
     )
 
 
+def _is_nonprimary_copy(row: dict) -> bool:
+    return any(row.get(flag) for flag in ("isReplay", "isReplayed", "isSidechain"))
+
+
+def _is_primary_user_row(row: dict) -> bool:
+    """Identify user records even when their content is incomplete."""
+    message = row.get("message")
+    return (
+        row.get("type") == "user"
+        and not _is_nonprimary_copy(row)
+        and isinstance(message, dict)
+        and message.get("role") == "user"
+    )
+
+
+def _is_real_user_row(row: dict) -> bool:
+    """Only complete top-level transcript user messages can begin a rewind."""
+    if not _is_primary_user_row(row):
+        return False
+    content = row["message"].get("content")
+    if isinstance(content, str):
+        return bool(content.strip())
+    if not isinstance(content, list) or not content or not all(
+        isinstance(block, dict)
+        and isinstance(block.get("type"), str)
+        and bool(block["type"].strip())
+        for block in content
+    ):
+        return False
+    return any(
+        block["type"] != "text" or bool(str(block.get("text") or "").strip())
+        for block in content
+    )
+
+
+def _user_group_starts(rows: list[dict]) -> dict[int, int]:
+    """Map real user row indexes to group starts, ignoring non-message records."""
+    starts: dict[int, int] = {}
+    start = None
+    for index, row in enumerate(rows):
+        if _is_nonprimary_copy(row):
+            continue
+        if _is_primary_user_row(row):
+            if start is None:
+                start = index
+            starts[index] = start
+        elif row.get("type") == "assistant":
+            message = row.get("message")
+            if isinstance(message, dict) and message.get("role") == "assistant":
+                start = None
+    return starts
+
+
 def _trim_assistant_row(row: dict, line: int) -> tuple[dict, dict]:
     message = row.get("message") if isinstance(row.get("message"), dict) else {}
-    if str(message.get("role") or "") != "assistant":
+    if (
+        row.get("type") != "assistant"
+        or message.get("role") != "assistant"
+        or _is_nonprimary_copy(row)
+    ):
         raise SurgeryError(
-            f"physical line {line} is not an assistant message; choose the polluted assistant row"
+            f"physical line {line} is not a primary assistant message; "
+            "choose the polluted top-level assistant row, not a replay or sidechain copy"
         )
 
     content = message.get("content")
@@ -120,7 +178,8 @@ def _trim_assistant_row(row: dict, line: int) -> tuple[dict, dict]:
         prefix = clean_prefix(content, match)
         if not prefix:
             raise SurgeryError(
-                "the marker has no visible assistant text before it; use --mode truncate"
+                "the marker has no visible assistant text before it; use --mode truncate "
+                "at the start of the preceding real user group, not this assistant row"
             )
         new_content: object = prefix
         reason = match.reason
@@ -150,7 +209,16 @@ def _trim_assistant_row(row: dict, line: int) -> tuple[dict, dict]:
         ):
             raise SurgeryError(
                 "a tool_use shares the selected row before the marker; use --mode truncate "
-                "from the preceding real user prompt instead"
+                "from the preceding real user group start instead"
+            )
+        if any(
+            isinstance(block, dict)
+            and block.get("type") in ("thinking", "redacted_thinking")
+            for block in content[found_index + 1 :]
+        ):
+            raise SurgeryError(
+                "thinking/redacted_thinking follows the cut in the selected row; "
+                "use --mode truncate at the preceding real user group start instead"
             )
 
         target = dict(content[found_index])
@@ -162,7 +230,8 @@ def _trim_assistant_row(row: dict, line: int) -> tuple[dict, dict]:
             kept.append(target)
         if not _visible_text_exists(kept):
             raise SurgeryError(
-                "the marker has no visible assistant text before it; use --mode truncate"
+                "the marker has no visible assistant text before it; use --mode truncate "
+                "at the start of the preceding real user group, not this assistant row"
             )
         new_content = kept
         reason = found_match.reason
@@ -218,6 +287,23 @@ def prepare_edit(path: Path, *, line: int, mode: str = "trim-tail") -> PreparedE
         removed_rows = len(raw_rows) - selected - 1
         new_total_rows = selected + 1
     elif mode == "truncate":
+        if not _is_real_user_row(parsed[selected]):
+            raise SurgeryError(
+                f"physical line {line} is not a nonempty real user message; "
+                "truncate requires the start of a real user group "
+                "(ordinary prompt, heartbeat, or tool result), not an assistant/meta/replay row"
+            )
+        group_start = _user_group_starts(parsed)[selected]
+        if group_start != selected:
+            if not _is_real_user_row(parsed[group_start]):
+                raise SurgeryError(
+                    "group includes incomplete user record at physical line "
+                    f"{group_start + 1}; choose an earlier complete user group"
+                )
+            raise SurgeryError(
+                f"physical line {line} is inside a consecutive user group; "
+                f"choose its start at physical line {group_start + 1}"
+            )
         after = b"".join(raw_rows[:selected])
         removed_rows = len(raw_rows) - selected
         new_total_rows = selected
@@ -402,7 +488,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode",
         choices=("trim-tail", "truncate"),
         default="trim-tail",
-        help="keep the clean prefix inside the line, or remove the line and all after it",
+        help=(
+            "trim-tail (default): keep clean assistant text and earlier thinking, "
+            "remove everything after the cut; truncate: remove a complete tail "
+            "starting at the first real user row of a consecutive user group"
+        ),
     )
     parser.add_argument("--apply", action="store_true", help="perform the reviewed edit")
     parser.add_argument(

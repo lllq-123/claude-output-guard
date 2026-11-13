@@ -16,6 +16,17 @@
 
 ### Changed
 
+- Restrict `truncate` to a nonempty real user group start, including ordinary
+  prompts, heartbeats, and tool results (including real users with `isMeta`);
+  ignore non-message metadata records, replay, and sidechain
+  rows when grouping, and report the first physical line on partial-group cuts.
+  Preserve the retained prefix byte-for-byte and refuse invalid boundaries
+  before backups or writes, without silently expanding the deletion.
+- Keep `trim-tail` as the default and preserve earlier thinking, but refuse
+  nonprimary assistant copies and later thinking/redacted-thinking in the
+  selected row. Retain the existing
+  same-row pre-marker tool-use refusal without imposing cross-row tool-pair
+  restrictions. Document resume recovery, tool side effects, and cache limits.
 - Updated GitHub Actions to their Node 24-based releases and limited push CI to
   `main` so release tags do not duplicate the same matrix run.
 

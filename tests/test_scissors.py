@@ -174,16 +174,193 @@ class JsonlScissorsTests(unittest.TestCase):
                 ])
                 self.assertEqual(self._read(), self.rows)
 
-    def test_empty_prefix_refuses_trim_but_explicit_truncate_works(self):
+    def test_empty_prefix_requires_truncate_from_real_user_group_start(self):
         self.rows[2]["message"]["content"] = [
             {"type": "text", "text": "usery[broken"},
         ]
         self._write(self.rows)
         with self.assertRaises(SurgeryError):
             prepare_edit(self.path, line=3)
-        prepared = prepare_edit(self.path, line=3, mode="truncate")
-        self.assertEqual(prepared.new_total_rows, 2)
-        self.assertEqual(prepared.removed_rows, 3)
+        with self.assertRaisesRegex(SurgeryError, "not a nonempty real user"):
+            prepare_edit(self.path, line=3, mode="truncate")
+        prepared = prepare_edit(self.path, line=2, mode="truncate")
+        self.assertEqual(prepared.new_total_rows, 1)
+        self.assertEqual(prepared.removed_rows, 4)
+
+    def test_truncate_only_accepts_real_nonempty_main_thread_user_rows(self):
+        invalid_rows = [
+            {"type": kind, "message": {"role": "user", "content": "fake"}}
+            for kind in ("assistant", "thinking", "attachment", "api-request-blob")
+        ] + [
+            {"type": "user", "message": {"role": role, "content": "fake"}}
+            for role in ("assistant", None)
+        ] + [
+            {"type": "user", flag: True, "message": {"role": "user", "content": "fake"}}
+            for flag in ("isReplay", "isReplayed", "isSidechain")
+        ] + [
+            {"type": "user", "message": {"role": "user", "content": content}}
+            for content in ("", " \n", [], None, [{"type": "text", "text": " "}])
+        ] + [
+            {"type": "attachment", "data": {"message": {"role": "user", "content": "fake"}}},
+        ]
+        for row in invalid_rows:
+            with self.subTest(row=row):
+                self._write([self.rows[0], row])
+                original = self.path.read_bytes()
+                with self.assertRaises(SurgeryError):
+                    prepare_edit(self.path, line=2, mode="truncate")
+                self.assertEqual(self.path.read_bytes(), original)
+                self.assertFalse((self.root / ".claude-output-guard-backups").exists())
+
+    def test_truncate_rejects_array_blocks_without_type(self):
+        for block in ({"foo": "bar"}, {"type": ""}, {"type": " "}):
+            with self.subTest(block=block):
+                self.rows[1]["message"]["content"] = [block]
+                self._write(self.rows)
+                with self.assertRaises(SurgeryError):
+                    prepare_edit(self.path, line=2, mode="truncate")
+
+    def test_truncate_rejects_array_with_text_and_nondict_block(self):
+        self.rows[1]["message"]["content"] = [{"type": "text", "text": "hello"}, 0]
+        self._write(self.rows)
+        with self.assertRaises(SurgeryError):
+            prepare_edit(self.path, line=2, mode="truncate")
+
+    def test_incomplete_user_still_starts_group_before_valid_user(self):
+        for content in ("", [], [{"foo": "bar"}]):
+            with self.subTest(content=content):
+                self.rows[1]["message"]["content"] = content
+                self._write([self.rows[0], self.rows[1], {"type": "progress"}, self.rows[3]])
+                original = self.path.read_bytes()
+                with self.assertRaisesRegex(
+                    SurgeryError,
+                    "group includes incomplete user record at physical line 2; "
+                    "choose an earlier complete user group",
+                ):
+                    prepare_edit(self.path, line=4, mode="truncate")
+                self.assertEqual(self.path.read_bytes(), original)
+                self.assertFalse((self.root / ".claude-output-guard-backups").exists())
+
+    def test_truncate_user_group_skips_metadata_replay_and_sidechain(self):
+        separators = [
+            {"type": "progress", "message": {"role": "assistant"}},
+            {"type": "attachment", "message": {"role": "assistant"}},
+            {"type": "assistant", "isReplay": True, "message": {"role": "assistant"}},
+            {"type": "assistant", "isSidechain": True, "message": {"role": "assistant"}},
+        ]
+        self._write([self.rows[0], self.rows[1], *separators, self.rows[3], self.rows[2]])
+        with self.assertRaisesRegex(SurgeryError, "start at physical line 2"):
+            prepare_edit(self.path, line=7, mode="truncate")
+        prepared = prepare_edit(self.path, line=2, mode="truncate")
+        self.assertEqual(prepared.new_total_rows, 1)
+
+    def test_meta_user_is_real_group_start_and_part_of_consecutive_group(self):
+        self.rows[1]["isMeta"] = True
+        self.rows[1]["message"]["content"] = "heartbeat / client reminder"
+        self._write(self.rows)
+        prepared = prepare_edit(self.path, line=2, mode="truncate")
+        self.assertEqual(prepared.new_total_rows, 1)
+
+        self._write([self.rows[0], self.rows[1], self.rows[3], self.rows[2]])
+        with self.assertRaisesRegex(SurgeryError, "start at physical line 2"):
+            prepare_edit(self.path, line=3, mode="truncate")
+
+        self.rows[1].pop("isMeta")
+        self.rows[3]["isMeta"] = True
+        self._write([self.rows[0], self.rows[1], self.rows[3], self.rows[2]])
+        with self.assertRaisesRegex(SurgeryError, "start at physical line 2"):
+            prepare_edit(self.path, line=3, mode="truncate")
+
+    def test_meta_assistant_still_separates_user_groups(self):
+        self.rows[2]["isMeta"] = True
+        self._write(self.rows)
+        prepared = prepare_edit(self.path, line=4, mode="truncate")
+        self.assertEqual(prepared.new_total_rows, 3)
+
+    def test_trim_rejects_assistant_blobs_and_nonprimary_copies(self):
+        invalid_rows = [
+            {"type": kind, "message": self.rows[2]["message"]}
+            for kind in ("user", "attachment", "api-request-blob", "thinking")
+        ] + [
+            {**self.rows[2], flag: True}
+            for flag in ("isReplay", "isReplayed", "isSidechain")
+        ]
+        for row in invalid_rows:
+            with self.subTest(row=row):
+                self._write([self.rows[0], self.rows[1], row])
+                original = self.path.read_bytes()
+                with self.assertRaisesRegex(SurgeryError, "not a primary assistant"):
+                    prepare_edit(self.path, line=3)
+                self.assertEqual(self.path.read_bytes(), original)
+                self.assertFalse((self.root / ".claude-output-guard-backups").exists())
+
+    def test_truncate_heartbeat_and_prefix_bytes_are_preserved(self):
+        self.rows[3]["message"]["content"] = "⏰[heartbeat 2026-11-13 09:22]"
+        raw = b"".join(
+            json.dumps(row, ensure_ascii=False, indent=None).encode("utf-8") + b"\r\n"
+            for row in self.rows
+        )
+        self.path.write_bytes(raw)
+        prepared = prepare_edit(self.path, line=4, mode="truncate")
+        self.assertEqual(prepared.after, b"".join(raw.splitlines(keepends=True)[:3]))
+        self.assertEqual(self.path.read_bytes(), raw)
+
+    def test_trim_rejects_thinking_after_cut_but_keeps_earlier_thinking(self):
+        for kind in ("thinking", "redacted_thinking"):
+            with self.subTest(kind=kind):
+                self.rows[2]["message"]["content"].append({"type": kind, "data": "later"})
+                self._write(self.rows)
+                with self.assertRaisesRegex(SurgeryError, "thinking.*follows the cut"):
+                    prepare_edit(self.path, line=3)
+                self.rows[2]["message"]["content"].pop()
+        self._write(self.rows)
+        prepared = prepare_edit(self.path, line=3)
+        self.assertEqual(
+            prepared.after.splitlines(keepends=True)[:2],
+            self.path.read_bytes().splitlines(keepends=True)[:2],
+        )
+
+    def test_cli_boundary_refusal_does_not_write_or_create_backup(self):
+        original = self.path.read_bytes()
+        refused = subprocess.run(
+            [sys.executable, str(ROOT / "src" / "jsonl_scissors.py"), str(self.path),
+             "--line", "3", "--mode", "truncate", "--apply", "--expect-sha256", "0" * 64],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("real user", refused.stderr)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertFalse((self.root / ".claude-output-guard-backups").exists())
+
+    def test_truncate_tool_result_group_allows_pending_tool_use_in_prefix(self):
+        self.rows[2]["message"]["content"] = [
+            {"type": "tool_use", "id": "tool-1", "name": "Read", "input": {}},
+            {"type": "tool_use", "id": "tool-2", "name": "Read", "input": {}},
+        ]
+        self.rows[3]["message"]["content"] = [
+            {"type": "tool_result", "tool_use_id": "tool-1", "content": "first"},
+        ]
+        second_result = {
+            "type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "tool-2", "content": "second"},
+            ]},
+        }
+        self._write([*self.rows[:4], {"type": "progress"}, second_result, self.rows[4]])
+        original = self.path.read_bytes()
+        prepared = prepare_edit(self.path, line=4, mode="truncate")
+        self.assertEqual(prepared.after, b"".join(original.splitlines(keepends=True)[:3]))
+        with self.assertRaisesRegex(SurgeryError, "start at physical line 4"):
+            prepare_edit(self.path, line=6, mode="truncate")
+
+    def test_trim_does_not_reject_tool_use_in_an_earlier_row(self):
+        earlier = {
+            "type": "assistant", "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "tool-1", "name": "Read", "input": {}},
+            ]},
+        }
+        self._write([*self.rows[:2], earlier, *self.rows[2:]])
+        prepared = prepare_edit(self.path, line=4)
+        self.assertEqual(prepared.new_total_rows, 4)
 
     def test_tool_use_before_marker_refuses_trim(self):
         self.rows[2]["message"]["content"] = [

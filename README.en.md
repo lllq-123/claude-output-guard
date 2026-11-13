@@ -157,9 +157,47 @@ atomic replacement, the original bytes are stored in:
 .claude-output-guard-backups/
 ```
 
-If the selected row has no visible clean prefix, preview
-`--mode truncate`; that mode removes the selected row and everything after it.
-Rows containing a `tool_use` before the marker are refused rather than guessed.
+If the selected assistant row has no visible clean prefix, find the preceding
+**real user group start** and rewind the whole tail, including its attachments,
+thinking, and assistant messages. For example, if that start is line 184
+(rather than assistant line 186 above), preview:
+
+```bash
+claude-jsonl-scissors /path/to/session.jsonl --line 184 --mode truncate
+```
+
+Then copy the apply command from that preview. `truncate` requires a nonempty,
+top-level `type=user` / `message.role=user` record outside sidechains and replays.
+Ordinary prompts, heartbeats, and `tool_result` messages all count.
+Consecutive real user records form one group, even across metadata or replay
+rows. Selecting its second row is refused with the first physical line number.
+Metadata records here mean top-level types such as system / attachment. A real
+user with `isMeta=true`, such as a heartbeat or client reminder, still counts as
+a user and participates in consecutive grouping.
+A `role=user` inside assistant, thinking, attachment, or api-request-blob data
+is not an entry point. The tool never silently expands the deletion backward.
+It removes the selected group start and every later row, preserving all earlier
+bytes exactly. Boundary refusals create no backup and write nothing.
+
+`trim-tail` accepts only a real top-level assistant row, excluding request
+snapshots and sidechain / replay copies. It remains the default: keep clean
+assistant text and earlier thinking,
+then remove everything after the cut. It refuses a `tool_use` before the marker
+in the same row, or any `thinking` / `redacted_thinking` after the cut in that
+row. Preview `truncate` from a real user group start instead. Rewriting middle
+text while retaining later thinking can violate the prefix to which those
+thinking blocks are bound.
+
+Rewinding from a whole `tool_result` user group is allowed even if the retained
+prefix contains its `tool_use`. Some Claude Code versions recover by inserting
+an interrupted / outcome-unknown tool result; this client behavior is not
+guaranteed across versions. **Deleting a result record does not undo an action
+the tool already performed.** Check its actual outcome before retrying.
+
+A whole-tail rewind preserves the old prefix, allowing possible cache reuse.
+TTL, cache breakpoints, and request reconstruction during resume still affect
+hits; none are guaranteed. See the official [preserved-thinking prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)
+and [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
 
 Never upload a real transcript to an issue or online JSON viewer. It commonly
 contains private conversations and tool inputs.

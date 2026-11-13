@@ -244,23 +244,45 @@ python3 ~/.claude/hooks/claude-output-guard/jsonl_scissors.py \
 
 ### marker 前没有正常正文
 
-如果所选物理行一开头就是污染内容，`trim-tail` 会拒绝。确认确实要连该行
-一起删除后，先预览：
+如果所选 assistant 行一开头就是污染内容，`trim-tail` 会拒绝。请往前找到
+要撤回的**真实 user 轮次组首**，连同该轮的 attachment、thinking、assistant
+和更晚内容一起删除。假设组首是第 184 行（不是上面的 assistant 第 186 行）：
 
 ```bash
 claude-jsonl-scissors /path/to/session.jsonl \
-  --line 186 \
+  --line 184 \
   --mode truncate
 ```
 
-然后复制它生成的带 SHA-256 应用命令。`truncate` 会删除所选物理行及其
-后全部内容。
+然后复制它生成的带 SHA-256 应用命令。`truncate` 只接受顶层 `type=user`、
+`message.role=user`、内容非空、非 sidechain / replay 的真实记录；
+普通输入、心跳、工具返回 `tool_result` 都可以。连续真实 user 记录视为一组，
+中间的元数据或重放记录不另开一轮；若选到第二条，它会拒绝并提示组首的物理行号。
+这里的元数据记录是顶层 system / attachment 等类型；真实 user 即使带
+`isMeta=true`（如心跳或客户端提示），仍是 user，也参与连续分组。
+assistant / thinking / attachment / api-request-blob 内出现的 `role=user`
+不算入口。它不会自动向前扩大删除范围。
 
-### 同一物理行里混有 tool_use
+所选组首及其后全部内容被删除，组首之前的原始字节严格保留。边界校验失败时
+不会写文件，也不会创建备份。
 
-如果 marker 之前同一物理行已经包含 `tool_use`，小剪刀会拒绝猜测工具对
-边界。请从前一条真实 user prompt 选择 `truncate`，或者只在副本上人工
-检查后处理。
+### thinking 与工具边界
+
+`trim-tail` 只接受顶层真实 assistant 行，不接受请求快照或 sidechain / replay 副本。
+它保留 marker 前的正常 assistant 正文及它之前的 thinking，删除剪口
+之后的所有内容。若同一物理行 marker 前已有 `tool_use`，或剪口后还有
+`thinking` / `redacted_thinking`，会拒绝；请改从前面的真实 user 组首预览
+`truncate`。不要改写正文中段又保留后续 thinking：那些 thinking 可能仍绑定旧前缀，
+重放时可能触发前缀校验错误。
+
+从整组 `tool_result` user 起点撤回是允许的，即使保留前缀中还有对应 `tool_use`。
+某些 Claude Code 版本恢复时会补一条“中断 / 结果未知”的工具返回；这是客户端恢复
+行为，不保证所有版本都相同。**删掉工具结果记录不会撤销工具已经执行的动作**；
+重试前先核实实际结果。
+
+完整撤回保留旧前缀，有机会复用缓存；TTL、缓存断点及恢复时的请求重建仍会影响
+命中，不能保证一定命中。参见官方 [preserved thinking 前缀校验](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)
+与 [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)。
 
 ## 恢复备份
 
